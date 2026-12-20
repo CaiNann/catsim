@@ -1,0 +1,37 @@
+# Compiled Object files
+*.o
+*.obj
+*.ko
+*.elf
+
+# Precompiled Headers
+*.gch
+*.pch
+
+# Libraries and Archives
+*.lib
+*.a
+*.la
+*.lo
+*.so
+*.so.*
+*.dylib
+*.dll
+
+# Executables
+*.exe
+*.out
+*.app
+
+# Build directories (CMake, Make, etc.)
+build/
+bin/
+out/
+Debug/
+Release/
+
+# IDE & Language Server caches (VS Code, Zed, clangd)
+.vscode/
+.zed/
+.cache/
+compile_commands.json
