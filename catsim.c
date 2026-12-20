@@ -1,11 +1,18 @@
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 #include <gpiod.h> 
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <linux/i2c-dev.h>
+#include <i2c/smbus.h>
 #include "catsim.h"
 
 #define GPIOCHIP_PATH "/dev/gpiochip0"
+#define I2C_BUS "/dev/i2c-1"
+#define GYRO_ADDR 0x48
 
 int main() {
     static const unsigned int VIBRATOR_PIN = 17;
@@ -22,9 +29,83 @@ int main() {
         gpiod_chip_close(chip);
         return -1;
     }
+
+    int gyro_i2c_file = setup_gyro();
+    if (gyro_i2c_file == -1) {
+        perror("Failed gyro setup");
+        gpiod_chip_close(chip);
+        gpiod_line_request_release(vibrator_line);
+        return -1;
+    }
+
+    int result = run(gyro_i2c_file, vibrator_line);
     
+    gpiod_chip_close(chip);
+    close(gyro_i2c_file);
     gpiod_line_request_release(vibrator_line);
+    
+    if (result == -1) {
+        perror("Run failed");
+        return -1;
+    }
     return 0;
+}
+
+int run(int gyro_i2c_file, struct gpiod_line_request *vibrator_line) {
+    //wake up the sensor
+    if (i2c_smbus_write_byte_data(gyro_i2c_file, 0x6B, 0) < 0) {
+        perror("Failed to wake up gyro sensor");
+        return -1;
+    } 
+
+    //read gyro data
+    int32_t bytes_read = 0;
+    u_int8_t values[6] = {0};
+    int16_t x_value = 0;
+    int16_t y_value = 0;
+    int16_t z_value = 0;
+    while (1) {
+        bytes_read = i2c_smbus_read_i2c_block_data(gyro_i2c_file, 0x3B, 6, values);
+        if (bytes_read <= 0) {
+            perror("Failed to read bytes from sensor");
+            return -1;
+        }
+        x_value = ((values[0] << 8) | values[1]) / (2 << 13);
+        y_value = ((values[2] << 8) | values[3]) / (2 << 13);
+        z_value = ((values[4] << 8) | values[5]) / (2 << 13);
+        float magnitude = x_value * x_value + y_value * y_value + z_value * z_value;
+        fprintf(stdout, "x: %d, y: %d, z: %d\n", x_value, y_value, z_value);
+        if (magnitude > 1.1 || magnitude < 0.9) {
+            //set request line to high
+            if (gpiod_line_request_set_value(vibrator_line, 17, GPIOD_LINE_VALUE_ACTIVE) < 0) {
+                perror("Failed to set vibration line to high");
+                return -1;
+            }
+            //play meow sounds
+            //sleep a bit?
+            sleep(2);
+            if (gpiod_line_request_set_value(vibrator_line, 17, GPIOD_LINE_VALUE_INACTIVE) < 0) {
+                perror("Failed to set vibration line to low");
+                return -1;
+            }
+            sleep(2);
+        }
+    }
+}
+
+int setup_gyro() {
+    int gyro_file = open(I2C_BUS, O_RDWR);
+    if (gyro_file == -1) {
+        perror("Failed to open I2C bus");
+        return -1;
+    }
+
+    if (ioctl(gyro_file, I2C_SLAVE, GYRO_ADDR) < 0) {
+        perror("Failed to acquire bus access");
+        close(gyro_file);
+        return -1;
+    }
+    return gyro_file;
 }
 
 struct gpiod_line_request *setup_vibrator(struct gpiod_chip *chip, const unsigned int vibrator_pin) {
