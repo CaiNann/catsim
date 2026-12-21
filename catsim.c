@@ -9,6 +9,7 @@
 #include <linux/i2c-dev.h>
 #include <i2c/smbus.h>
 #include "catsim.h"
+#include "miniaudio.h"
 
 #define GPIOCHIP_PATH "/dev/gpiochip0"
 #define I2C_BUS "/dev/i2c-1"
@@ -38,11 +39,21 @@ int main() {
         return -1;
     }
 
-    int result = run(gyro_i2c_file, vibrator_line);
+    ma_engine *audio_engine = setup_audio();
+    if (audio_engine == NULL) {
+        perror("Failed audio setup");
+        gpiod_chip_close(chip);
+        gpiod_line_request_release(vibrator_line);
+        close(gyro_i2c_file);
+        return -1;
+    }
+
+    int result = run(gyro_i2c_file, vibrator_line, audio_engine);
     
     gpiod_chip_close(chip);
     close(gyro_i2c_file);
     gpiod_line_request_release(vibrator_line);
+    free(audio_engine);
     
     if (result == -1) {
         perror("Run failed");
@@ -51,12 +62,15 @@ int main() {
     return 0;
 }
 
-int run(int gyro_i2c_file, struct gpiod_line_request *vibrator_line) {
+int run(int gyro_i2c_file, struct gpiod_line_request *vibrator_line, ma_engine *audio_engine) {
     //wake up the sensor
     if (i2c_smbus_write_byte_data(gyro_i2c_file, 0x6B, 0) < 0) {
         perror("Failed to wake up gyro sensor");
         return -1;
     } 
+
+    char *sounds[] = {"audio/meow0", "audio/meow1", "audio/meow2", "audio/meow3"};
+    int r = 0;
 
     //read gyro data
     int32_t bytes_read = 0;
@@ -82,8 +96,14 @@ int run(int gyro_i2c_file, struct gpiod_line_request *vibrator_line) {
                 return -1;
             }
             //play meow sounds
+            if (ma_engine_play_sound(audio_engine, sounds[r], NULL) != MA_SUCCESS) {
+                perror("Failed to play meow sound");
+                return -1;
+            }
+            r = (r + 1) % 4;
             //sleep a bit?
             sleep(2);
+            //set request line to low
             if (gpiod_line_request_set_value(vibrator_line, 17, GPIOD_LINE_VALUE_INACTIVE) < 0) {
                 perror("Failed to set vibration line to low");
                 return -1;
@@ -91,6 +111,19 @@ int run(int gyro_i2c_file, struct gpiod_line_request *vibrator_line) {
             sleep(2);
         }
     }
+}
+
+ma_engine *setup_audio() {
+    ma_result result;
+    ma_engine *audio_engine = malloc(sizeof(ma_engine));
+
+    result = ma_engine_init(NULL, audio_engine);
+    if (result != MA_SUCCESS) {
+        perror("Failed to initialize audio engine");
+        free(audio_engine);
+        return NULL;
+    }
+    return audio_engine;
 }
 
 int setup_gyro() {
