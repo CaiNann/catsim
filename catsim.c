@@ -13,7 +13,7 @@
 
 #define GPIOCHIP_PATH "/dev/gpiochip0"
 #define I2C_BUS "/dev/i2c-1"
-#define GYRO_ADDR 0x48
+#define GYRO_ADDR 0x68
 
 int main() {
     static const unsigned int VIBRATOR_PIN = 17;
@@ -63,41 +63,45 @@ int main() {
 }
 
 int run(int gyro_i2c_file, struct gpiod_line_request *vibrator_line, ma_engine *audio_engine) {
+    printf("gryo file: %d\n", gyro_i2c_file);
     //wake up the sensor
     if (i2c_smbus_write_byte_data(gyro_i2c_file, 0x6B, 0) < 0) {
         perror("Failed to wake up gyro sensor");
         return -1;
     } 
 
-    char *sounds[] = {"audio/meow0", "audio/meow1", "audio/meow2", "audio/meow3"};
+    char *sounds[] = {"audio/meow0.wav", "audio/meow1.wav", "audio/meow2.wav", "audio/meow3.wav"};
     int r = 0;
 
     //read gyro data
     int32_t bytes_read = 0;
     u_int8_t values[6] = {0};
-    int16_t x_value = 0;
-    int16_t y_value = 0;
-    int16_t z_value = 0;
+    float x_value = 0;
+    float y_value = 0;
+    float z_value = 0;
     while (1) {
         bytes_read = i2c_smbus_read_i2c_block_data(gyro_i2c_file, 0x3B, 6, values);
         if (bytes_read <= 0) {
             perror("Failed to read bytes from sensor");
             return -1;
         }
-        x_value = ((values[0] << 8) | values[1]) / (2 << 13);
-        y_value = ((values[2] << 8) | values[3]) / (2 << 13);
-        z_value = ((values[4] << 8) | values[5]) / (2 << 13);
+        //printf("values[0]: %d, values[1]: %d, values[2]: %d, values[3]: %d, values[4]: %d, values[5]: %d\n", values[0], values[1], values[2], values[3], values[4], values[5]);
+        x_value = (int16_t)((values[0] << 8) | values[1]) / 16384.0;
+        y_value = (int16_t)((values[2] << 8) | values[3]) / 16384.0;
+        z_value = (int16_t)((values[4] << 8) | values[5]) / 16384.0;
         float magnitude = x_value * x_value + y_value * y_value + z_value * z_value;
-        fprintf(stdout, "x: %d, y: %d, z: %d\n", x_value, y_value, z_value);
-        if (magnitude > 1.1 || magnitude < 0.9) {
+        fprintf(stdout, "x: %0.2f, y: %0.2f, z: %0.2f\n", x_value, y_value, z_value);
+        fprintf(stdout, "magnitude: %0.2f\n", magnitude);
+        if (magnitude > 5 || magnitude < 0.2) {
             //set request line to high
             if (gpiod_line_request_set_value(vibrator_line, 17, GPIOD_LINE_VALUE_ACTIVE) < 0) {
                 perror("Failed to set vibration line to high");
                 return -1;
             }
             //play meow sounds
-            if (ma_engine_play_sound(audio_engine, sounds[r], NULL) != MA_SUCCESS) {
-                perror("Failed to play meow sound");
+            ma_result result = ma_engine_play_sound(audio_engine, sounds[r], NULL);
+            if (result != MA_SUCCESS) {
+                fprintf(stderr, "Failed to play meow sound: %s\n", ma_result_description(result));
                 return -1;
             }
             r = (r + 1) % 4;
